@@ -87,13 +87,17 @@ try{
         // Meals someone already logged stay; everything else in the week is replaced.
         $st=$conn->prepare('SELECT m.id,m.plan_date,m.meal_type,m.recipe_id,MAX(fl.id IS NOT NULL) logged FROM family_meal_plans m LEFT JOIN family_meal_portions p ON p.family_meal_id=m.id LEFT JOIN food_logs fl ON fl.id=p.logged_food_id AND fl.user_id=p.user_id WHERE m.family_id=? AND m.plan_date BETWEEN ? AND ? GROUP BY m.id,m.plan_date,m.meal_type,m.recipe_id');$st->bind_param('iss',$fid,$start,$end);$st->execute();$existing=$st->get_result()->fetch_all(MYSQLI_ASSOC);$st->close();
         $kept=[];$used=[];$del=$conn->prepare('DELETE FROM family_meal_portions WHERE family_meal_id=?');$delMeal=$conn->prepare('DELETE FROM family_meal_plans WHERE id=? AND family_id=?');
-        foreach($existing as $e){$id=(int)$e['id'];if((int)$e['logged']){$kept[$e['plan_date'].'|'.$e['meal_type']]=true;$used[(int)$e['recipe_id']]=($used[(int)$e['recipe_id']]??0)+1;continue;}$del->bind_param('i',$id);$del->execute();$delMeal->bind_param('ii',$id,$fid);$delMeal->execute();}
+        foreach($existing as $e){$id=(int)$e['id'];if((int)$e['logged']){$kept[$e['plan_date'].'|'.$e['meal_type']]=(int)$e['recipe_id'];$used[(int)$e['recipe_id']]=($used[(int)$e['recipe_id']]??0)+1;continue;}$del->bind_param('i',$id);$del->execute();$delMeal->bind_param('ii',$id,$fid);$delMeal->execute();}
         $del->close();$delMeal->close();$warnings=[];
+        $groups=[];
+        foreach(['lunch','dinner'] as $type)foreach($members as $m)if($m['opt_in'][$type])$groups[$type][]=['profile'=>$m['profile'],'target'=>ff_member_meal_target($m['profile'],$type)];
+        $rotation=ff_prep_rotation($recipes,$groups);
         $ins=$conn->prepare('INSERT INTO family_meal_plans(family_id,plan_date,meal_type,meal_order,recipe_id,created_by) VALUES(?,?,?,?,?,?)');
         for($i=0;$i<7;$i++){$date=(new DateTimeImmutable($start))->modify("+$i days")->format('Y-m-d');
+            $lunch=$kept[$date.'|lunch']??null;
             foreach(FF_FAMILY_MEALS as $order=>$type){if(isset($kept[$date.'|'.$type]))continue;$eaters=fm_participants($members,$type,$conn,$date,$cache);if(!$eaters)continue;
-                $r=ff_family_pick($recipes,$eaters,$type,$used);if(!$r){$warnings[$type]="No complete high-protein $type recipe works for everyone's excluded foods.";continue;}
-                $used[(int)$r['id']]=($used[(int)$r['id']]??0)+1;$o=$order+1;$rid=(int)$r['id'];$ins->bind_param('issiii',$fid,$date,$type,$o,$rid,$uid);$ins->execute();
+                $r=ff_main_meal($type)?ff_rotation_pick($rotation,$i,$type,fn($r)=>ff_family_fit_score($r,$eaters,$type)!==INF,$type==='dinner'?$lunch:null):ff_family_pick($recipes,$eaters,$type,$used);if(!$r){$warnings[$type]="No complete high-protein $type recipe works for everyone's excluded foods.";continue;}
+                $used[(int)$r['id']]=($used[(int)$r['id']]??0)+1;$o=$order+1;$rid=(int)$r['id'];if($type==='lunch')$lunch=$rid;$ins->bind_param('issiii',$fid,$date,$type,$o,$rid,$uid);$ins->execute();
                 fm_refit($conn,['id'=>$conn->insert_id,'plan_date'=>$date,'meal_type'=>$type],$r,$members,$cache);}}
         $ins->close();$conn->commit();json_response(['success'=>true,'warnings'=>array_values($warnings)]);
     }
@@ -101,7 +105,7 @@ try{
     if($action==='family_plan_swap'){
         foreach($rows as $row)if($row['live_log'])throw new InvalidArgumentException('Someone already logged this meal. Delete that food log before swapping.');
         $r=$recipes[(int)($in['recipe_id']??0)]??null;$eating=array_keys(array_filter($rows,fn($x)=>!(int)$x['skipped']));if(!$rows)$eating=array_keys(array_filter($members,fn($m)=>$m['opt_in'][$meal['meal_type']]));
-        if(!$r||!fm_eligible_for($r,$members,$eating))throw new InvalidArgumentException('Choose a complete high-protein recipe that avoids everyone’s excluded foods.');
+        if(!$r||!ff_planner_fits($r,$meal['meal_type'])||!fm_eligible_for($r,$members,$eating))throw new InvalidArgumentException('Choose a complete high-protein recipe that avoids everyone’s excluded foods.');
         $rid=(int)$r['id'];$st=$conn->prepare('UPDATE family_meal_plans SET recipe_id=? WHERE id=? AND family_id=?');$st->bind_param('iii',$rid,$mealId,$fid);$st->execute();$st->close();
         // Overrides were servings of the old recipe, so they no longer apply.
         $st=$conn->prepare('UPDATE family_meal_portions SET override_servings=NULL WHERE family_meal_id=?');$st->bind_param('i',$mealId);$st->execute();$st->close();

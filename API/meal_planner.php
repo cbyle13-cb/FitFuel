@@ -36,14 +36,14 @@ function ff_planner_action(mysqli $c,int $uid,array $in): void {
             $c->commit();json_response(['success'=>true]);
         }
         if($action==='plan_generate'){
-            $start=ff_date((string)($in['start_date']??date('Y-m-d')));$warnings=[];
-            for($i=0;$i<7;$i++){$date=(new DateTimeImmutable($start))->modify("+$i days")->format('Y-m-d');$meals=ff_plan_day($recipes,$p,$i);ff_plan_write($c,$uid,$date,$meals);$warnings[$date]=ff_plan_warning($meals,$p);}
-            $c->commit();json_response(['success'=>true,'warnings'=>$warnings]);
+            $start=ff_date((string)($in['start_date']??date('Y-m-d')));$warnings=[];$missing=[];$rotation=ff_personal_rotation($recipes,$p);
+            for($i=0;$i<7;$i++){$date=(new DateTimeImmutable($start))->modify("+$i days")->format('Y-m-d');$meals=ff_plan_day($recipes,$p,$i,$rotation);foreach(array_diff(ff_plan_slots($p),array_column($meals,'meal_type')) as $slot)$missing[$slot]="No eligible $slot recipe. Tag a high-protein recipe with the right meal type.";ff_plan_write($c,$uid,$date,$meals);$warnings[$date]=ff_plan_warning($meals,$p);}
+            $c->commit();json_response(['success'=>true,'warnings'=>$warnings,'missing_meals'=>array_values($missing)]);
         }
         $date=ff_date((string)($in['plan_date']??''));$plans=ff_plan_read($c,$uid,$date);$meals=$plans[$date]??[];$id=(int)($in['plan_id']??0);$rid=(int)($in['recipe_id']??0);$found=false;$replacement=null;
         foreach($recipes as $r)if((int)$r['id']===$rid&&ff_eligible($r,$p))$replacement=$r;
         if(!$replacement)throw new InvalidArgumentException('Choose an eligible recipe with complete nutrition.');
-        foreach($meals as &$r)if((int)$r['plan_id']===$id){if($r['logged_food_id'])throw new InvalidArgumentException('This meal is already logged. Delete its food log before swapping.');$r=array_merge($replacement,['recipe_id'=>$rid,'meal_type'=>$r['meal_type'],'portion_servings'=>$r['portion_servings'],'plan_id'=>$id,'logged_food_id'=>null]);$found=true;}unset($r);
+        foreach($meals as &$r)if((int)$r['plan_id']===$id){if($r['logged_food_id'])throw new InvalidArgumentException('This meal is already logged. Delete its food log before swapping.');if(!ff_planner_fits($replacement,$r['meal_type']))throw new InvalidArgumentException('Choose a recipe tagged for this meal type.');$r=array_merge($replacement,['recipe_id'=>$rid,'meal_type'=>$r['meal_type'],'portion_servings'=>$r['portion_servings'],'plan_id'=>$id,'logged_food_id'=>null]);$found=true;}unset($r);
         if(!$found)throw new InvalidArgumentException('Planned meal unavailable.');
         // Keep logged portions fixed; optimize only the unlogged meals.
         $remaining=$p;foreach($meals as $r)if($r['logged_food_id'])foreach(['calories'=>'calorie','protein'=>'protein','carbs'=>'carbs','fat'=>'fat'] as $k=>$f)$remaining['daily_'.$f.'_goal']=max(0,(float)$remaining['daily_'.$f.'_goal']-(float)$r[$k.'_per_serving']*(float)$r['portion_servings']);

@@ -66,12 +66,19 @@ with tempfile.TemporaryDirectory(prefix='fitfuel-family-') as td:
   data=call('family_planner.php?action=family_week&start='+week,uid=2);raw=json.dumps(data)
   for secret in ['current_weight','daily_','date_of_birth','height','email','excluded_foods','body_fat']:assert secret not in raw,secret
   assert len(data['week'])==7 and all(len(v)==4 for v in data['week'].values()) and not data['can_manage']
+  by_slot={slot:[] for slot in ('lunch','dinner')}
   for meals in data['week'].values():
    for m in meals:
+    r=m['recipe'];slot=m['meal_type'];tags=set((r['meal_types'] or r['meal_category']).split(','))
+    if slot=='breakfast':assert 'breakfast' in tags
+    if slot in by_slot:assert tags&{'lunch','dinner'};by_slot[slot].append(int(r['id']))
     eating=[p for p in m['portions'] if not p['skipped']];assert float(m['recipe']['protein_per_serving'])>=25
     if any(p['user_id']==2 for p in eating):assert 'shrimp' not in m['recipe']['recipe_name'].lower();assert all(.25<=p['servings']<=3 for p in eating)
     assert abs(sum(p['servings'] for p in eating)-m['batch_servings'])<.02 and abs(m['batch_multiplier']-m['batch_servings']/float(m['recipe']['servings']))<.01
     teenLine=next(p for p in m['portions'] if p['user_id']==2);assert teenLine['skipped']==(m['meal_type']=='lunch')
+  assert len(set(by_slot['lunch']+by_slot['dinner'])) in (3,4)
+  assert set(by_slot['lunch']) & set(by_slot['dinner']),by_slot
+  assert all(lunch!=dinner for lunch,dinner in zip(by_slot['lunch'],by_slot['dinner'])),by_slot
   dinner=next(m for m in data['week'][week] if m['meal_type']=='dinner');mid=dinner['id'];me=lambda m,u:next(p for p in m['portions'] if p['user_id']==u)
   dad,kid=me(dinner,1),me(dinner,2);assert dad['servings']>kid['servings'],(dad,kid)
   # Membership: outsiders cannot see or touch this family's meals.
