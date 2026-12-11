@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<link rel="stylesheet" href="./workouts.css?v=2"><link rel="stylesheet" href="./weekly-workouts.css?v=2"><link rel="stylesheet" href="./ui-refresh.css?v=7"><script src="./dashboard.js?v=1" defer></script><script src="./recipe-core.js?v=1"></script><script src="./meal-core.js?v=2"></script><script src="./calculators.js?v=2"></script><script src="./workout-core.js?v=1"></script><script src="./liift4.js?v=1"></script><script src="./workouts.js?v=4" defer></script>
+<link rel="stylesheet" href="./workouts.css?v=2"><link rel="stylesheet" href="./weekly-workouts.css?v=2"><link rel="stylesheet" href="./ui-refresh.css?v=7"><script src="./dashboard.js?v=1" defer></script><script src="./recipe-core.js?v=1"></script><script src="./meal-core.js?v=3"></script><script src="./calculators.js?v=2"></script><script src="./workout-core.js?v=1"></script><script src="./liift4.js?v=1"></script><script src="./workouts.js?v=4" defer></script>
 <link rel="manifest" href="./manifest.json?v=fitfuel-icon-1">
 <link rel="apple-touch-icon" sizes="180x180" href="./icons/fitfuel-180.png">
 <link rel="icon" type="image/png" sizes="192x192" href="./icons/fitfuel-192.png"><meta name="theme-color" content="#111827"><title>FitFuel Family</title>
@@ -263,4 +263,4 @@ async function doLogin(){try{await req("login.php",{method:"POST",body:JSON.stri
 async function doReg(){try{await req("register.php",{method:"POST",body:JSON.stringify({first_name:rf.value,last_name:rl.value,email:re.value,password:rpw.value,family_name:rfn.value})});await load();show("home")}catch(e){rm.style.display="block";rm.textContent=e.message}}
 async function init(){try{let j=await req("session.php");if(j&&j.authenticated){if(loginReturn())return;await load();show("home")}else loginPage()}catch(e){loginPage()}}
 
-</script><script src="./meal-planner.js?v=3"></script><script src="./family-menu.js?v=2"></script><script>init();</script></body></html>
+</script><script src="./meal-planner.js?v=4"></script><script src="./family-menu.js?v=3"></script><script>init();</script></body></html>

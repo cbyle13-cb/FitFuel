@@ -51,8 +51,16 @@ with tempfile.TemporaryDirectory(prefix='fitfuel-nutrition-') as td:
   call(body={'action':'progress_add','log_date':'2020-01-01','weight':260});assert float(call('profile.php')['profile']['current_weight'])==215
   call(body={'action':'progress_add','weight':-2},status=422);assert scalar('SELECT COUNT(*) FROM progress_logs')=='3'
   week='2026-10-11';call(body={'action':'plan_generate','start_date':week});boot=call('api.php?action=bootstrap&plan_start='+week);assert len(boot['plans'])==7;assert all(len(v)==4 for v in boot['plans'].values());assert scalar('SELECT COUNT(*) FROM meal_plans WHERE user_id=2')=='0'
+  by_slot={slot:[] for slot in ('lunch','dinner')}
   for meals in boot['plans'].values():
-   for r in meals:assert .5<=float(r['portion_servings'])<=2.5;assert 'shrimp' not in r['recipe_name'].lower()
+   for r in meals:
+    assert .5<=float(r['portion_servings'])<=2.5 and 'shrimp' not in r['recipe_name'].lower()
+    slot=r['meal_type'];tags=set((r['meal_types'] or r['meal_category']).split(','))
+    if slot=='breakfast':assert 'breakfast' in tags
+    if slot in by_slot:assert tags&{'lunch','dinner'};by_slot[slot].append(int(r['recipe_id']))
+  assert len(set(by_slot['lunch']+by_slot['dinner'])) in (3,4)
+  assert set(by_slot['lunch']) & set(by_slot['dinner']),by_slot
+  assert all(lunch!=dinner for lunch,dinner in zip(by_slot['lunch'],by_slot['dinner'])),by_slot
   day=boot['plans'][week];meal=day[0];call(body={'action':'plan_log','plan_id':int(meal['plan_id'])});call(body={'action':'plan_log','plan_id':int(meal['plan_id'])});assert scalar("SELECT COUNT(*) FROM food_logs WHERE source='meal_plan'")=='1'
   call(body={'action':'plan_log','plan_id':int(meal['plan_id'])},uid=2,status=422)
   replacement=next(r for r in boot['recipes'] if r['starter_key'] and r['meal_category']=='lunch' and int(r['id'])!=int(day[1]['recipe_id']))

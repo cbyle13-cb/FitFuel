@@ -11,7 +11,9 @@ const MealCore=(()=>{
  function prep(plans){const groups=new Map();Object.values(plans||{}).flat().forEach(r=>{const id=Number(r.recipe_id||r.id);if(!groups.has(id))groups.set(id,{...r,portions:0,meals:0});const g=groups.get(id);g.portions+=Number(r.portion_servings||1);g.meals++;});return [...groups.values()].map(r=>({...r,batches:r.portions/Math.max(.1,Number(r.servings)||1)}));}
  const MEALS=['breakfast','lunch','dinner','snack'];
  // First type is primary. Blank or 'any' falls back to every meal, matching ff_recipe_meal_types on the server.
- function mealTypes(r){const list=(Array.isArray(r?.meal_types)?r.meal_types:String(r?.meal_types||'').split(/[\s,;]+/)).map(x=>String(x).trim().toLowerCase()).filter((x,i,a)=>MEALS.includes(x)&&a.indexOf(x)===i);if(list.length)return list;return MEALS.includes(r?.meal_category)?[r.meal_category]:MEALS.slice()}
+ function explicitTypes(r){const list=(Array.isArray(r?.meal_types)?r.meal_types:String(r?.meal_types||'').split(/[\s,;]+/)).map(x=>String(x).trim().toLowerCase()).filter((x,i,a)=>MEALS.includes(x)&&a.indexOf(x)===i);if(list.length)return list;return MEALS.includes(r?.meal_category)?[r.meal_category]:[]}
+ function mealTypes(r){const tags=explicitTypes(r);return tags.length?tags:MEALS.slice()}
  function fits(r,type){return mealTypes(r).includes(type)}
- return{MEALS,mealTypes,fits,dateKey,shift,weekStart,highProtein,complete,eligible,totals,warning,prep};
+ function plannerFits(r,type){const tags=explicitTypes(r);if(type==='lunch'||type==='dinner')return tags.includes('lunch')||tags.includes('dinner');return tags.includes(type)||(type==='snack'&&!tags.length)}
+ return{MEALS,mealTypes,fits,plannerFits,dateKey,shift,weekStart,highProtein,complete,eligible,totals,warning,prep};
 })();

@@ -81,7 +81,7 @@ with tempfile.TemporaryDirectory(prefix='fitfuel-types-') as td:
   call('family_planner.php',{'action':'family_plan_generate','start_date':'2026-10-11'})
   for meals in call('family_planner.php?action=family_week&start=2026-10-11')['week'].values():
    for m in meals:
-    r=m['recipe'];types=[x for x in (r['meal_types'] or '').split(',') if x] or ([r['meal_category']] if r['meal_category']!='any' else ['breakfast','lunch','dinner','snack']);assert m['meal_type'] in types,(m['meal_type'],r['recipe_name'],types)
+    r=m['recipe'];types=[x for x in (r['meal_types'] or '').split(',') if x] or ([r['meal_category']] if r['meal_category']!='any' else ['breakfast','lunch','dinner','snack']);assert (bool(set(types)&{'lunch','dinner'}) if m['meal_type'] in ('lunch','dinner') else m['meal_type'] in types),(m['meal_type'],r['recipe_name'],types)
   assert call(f'family_planner.php?action=portion_preview&recipe_id={kid}')['meal_type']=='lunch'
   # Cached photos are served only to people who can see the recipe.
   alfredo=int(scalar("SELECT id FROM recipes WHERE recipe_name='Creamy Chicken Alfredo Fried Rice' AND calories_per_serving=573"))

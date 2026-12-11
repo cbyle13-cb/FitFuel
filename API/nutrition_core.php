@@ -48,33 +48,105 @@ function ff_score(array $t,array $p): float {
     foreach(['calories'=>'calorie','protein'=>'protein','carbs'=>'carbs','fat'=>'fat'] as $k=>$field){$goal=(float)($p['daily_'.$field.'_goal']??0);if($goal<=0)continue;$e=($t[$k]-$goal)/$goal;$score+=$e*$e*($k==='protein'?($e<0?8:3):($k==='calories'?6:1));}
     return $score;
 }
-function ff_fit_portions(array $meals,array $p): array {
+function ff_fit_portions(array $meals,array $p,?callable $score=null): array {
+    $score=$score??'ff_score';
     $cal=(float)$p['daily_calorie_goal'];$base=array_sum(array_column($meals,'calories_per_serving'));
     foreach($meals as &$r)$r['portion_servings']=max(.5,min(2.5,round($cal/max(1,$base)*10)/10));unset($r);
     // Coordinate descent in 0.1-serving steps. Bounds keep portions practical.
     for($pass=0;$pass<80;$pass++){
-        $best=ff_score(ff_totals($meals),$p);$changed=false;
-        foreach($meals as $i=>$r)foreach([-.1,.1] as $delta){$n=round($r['portion_servings']+$delta,1);if($n<.5||$n>2.5)continue;$candidate=$meals;$candidate[$i]['portion_servings']=$n;$score=ff_score(ff_totals($candidate),$p);if($score<$best-1e-9){$meals=$candidate;$best=$score;$changed=true;}}
+        $best=$score(ff_totals($meals),$p);$changed=false;
+        foreach($meals as $i=>$r)foreach([-.1,.1] as $delta){$n=round($r['portion_servings']+$delta,1);if($n<.5||$n>2.5)continue;$candidate=$meals;$candidate[$i]['portion_servings']=$n;$fit=$score(ff_totals($candidate),$p);if($fit<$best-1e-9){$meals=$candidate;$best=$fit;$changed=true;}}
         if(!$changed)break;
     }
     return $meals;
 }
-function ff_plan_day(array $recipes,array $p,int $day=0): array {
-    if((float)($p['daily_calorie_goal']??0)<=0||(float)($p['daily_protein_goal']??0)<=0)throw new InvalidArgumentException('Save calorie and protein targets in Settings first.');
-    $count=(int)($p['meals_per_day']??4);if($count<2||$count>6)throw new InvalidArgumentException('Choose 2–6 meals per day.');
+function ff_plan_slots(array $p): array {
+    $count=(int)($p['meals_per_day']??4);
+    if($count<2||$count>6)throw new InvalidArgumentException('Choose 2–6 meals per day.');
+    return $count===2?['lunch','dinner']:array_merge(['breakfast','lunch','dinner'],array_fill(0,$count-3,'snack'));
+}
+function ff_main_meal(string $type): bool {return $type==='lunch'||$type==='dinner';}
+function ff_planner_fits(array $r,string $type): bool {
+    $tags=ff_meal_types_clean($r['meal_types']??'')?:ff_meal_types_clean([$r['meal_category']??'']);
+    if(ff_main_meal($type))return in_array('lunch',$tags,true)||in_array('dinner',$tags,true);
+    return in_array($type,$tags,true)||($type==='snack'&&!$tags);
+}
+// Keep a single prep list for the week. First cover meals with different eaters/exclusions,
+// then fill up to four choices by macro fit. An empty group stays unplanned.
+function ff_prep_rotation(array $recipes,array $groups): array {
+    $rank=[];$eligibleGroups=[];
+    foreach($groups as $type=>$members){
+        if(!$members)continue;
+        foreach($recipes as $r){
+            $score=ff_family_fit_score($r,$members,$type);
+            if($score===INF)continue;
+            $id=(int)$r['id'];$rank[$id]['recipe']=$r;$rank[$id]['scores'][$type]=$score/count($members);
+            $eligibleGroups[$type]=true;
+        }
+    }
+    $chosen=[];
+    while($rank&&count($chosen)<4){
+        $best=null;$coverage=-1;$all=-1;$score=INF;
+        foreach($rank as $id=>$entry){
+            $new=count(array_intersect_key($entry['scores'],$eligibleGroups));$n=count($entry['scores']);
+            $avg=array_sum($entry['scores'])/$n;
+            if($new>$coverage||($new===$coverage&&($n>$all||($n===$all&&($avg<$score-1e-9||(abs($avg-$score)<=1e-9&&$id<$best)))))){
+                $best=$id;$coverage=$new;$all=$n;$score=$avg;
+            }
+        }
+        $chosen[]=$rank[$best]['recipe'];$eligibleGroups=array_diff_key($eligibleGroups,$rank[$best]['scores']);unset($rank[$best]);
+    }
+    return $chosen;
+}
+// Use different dishes for the two meals where possible, then rotate on the next day.
+function ff_rotation_pick(array $rotation,int $day,string $type,callable $eligible,?int $avoid=null): ?array {
+    $count=count($rotation);$repeat=null;
+    for($step=0;$step<$count;$step++){
+        $r=$rotation[($day+($type==='dinner'?1:0)+$step)%$count];
+        if(!$eligible($r))continue;
+        if((int)$r['id']!==$avoid)return $r;
+        $repeat=$r;
+    }
+    return $repeat;
+}
+function ff_personal_rotation(array $recipes,array $p): array {
+    $count=count(ff_plan_slots($p));$target=[];
+    foreach(['calories'=>'calorie','protein'=>'protein','carbs'=>'carbs','fat'=>'fat'] as $k=>$f)$target[$k]=(float)($p['daily_'.$f.'_goal']??0)/$count;
+    return ff_prep_rotation($recipes,['lunch'=>[['profile'=>$p,'target'=>$target]]]);
+}
+// With a small recipe rotation, prefer keeping calories and protein inside the plan's warning range.
+function ff_prep_day_score(array $totals,array $p): float {
+    $score=ff_score($totals,$p);
+    foreach(['calories'=>'calorie','protein'=>'protein'] as $metric=>$goal){
+        $target=(float)$p['daily_'.$goal.'_goal'];
+        if($target>0)$score+=200*max(0,abs($totals[$metric]/$target-1)-.085)**2;
+    }
+    return $score;
+}
+function ff_plan_day(array $recipes,array $p,int $day=0,?array $rotation=null): array {
+    if(!ff_has_targets($p))throw new InvalidArgumentException('Save calorie and protein targets in Settings first.');
+    $slots=ff_plan_slots($p);
     $pool=array_values(array_filter($recipes,fn($r)=>ff_eligible($r,$p)));
     if(!$pool)throw new InvalidArgumentException('No eligible high-protein recipes. Add complete nutrition or adjust excluded foods.');
-    $best=[];$bestScore=INF;$size=count($pool);
-    $slots=$count===2?['lunch','dinner']:array_merge(['breakfast','lunch','dinner'],array_fill(0,$count-3,'snack'));
+    $rotation=$rotation??ff_personal_rotation($pool,$p);
+    $candidates=[];
+    foreach(array_unique($slots) as $slot)$candidates[$slot]=array_values(array_filter($pool,fn($r)=>ff_planner_fits($r,$slot)));
+    $lunch=ff_rotation_pick($rotation,$day,'lunch',fn($r)=>ff_eligible($r,$p)&&ff_planner_fits($r,'lunch'));
+    $dinner=ff_rotation_pick($rotation,$day,'dinner',fn($r)=>ff_eligible($r,$p)&&ff_planner_fits($r,'dinner'),isset($lunch)?(int)$lunch['id']:null);
+    $main=['lunch'=>$lunch,'dinner'=>$dinner];
+    $best=[];$bestScore=INF;
     for($attempt=0;$attempt<96;$attempt++){
-        $meals=[];$used=[];$seed=($day+1)*7919+($attempt+1)*104729;
-        foreach($slots as $i=>$slot){
-            $category=array_values(array_filter($pool,fn($r)=>ff_recipe_fits($r,$slot)));
-            if(!$category)$category=$pool;
-            $unused=array_values(array_filter($category,fn($r)=>!in_array($r['id'],$used,true)));if($unused)$category=$unused;
-            $seed=($seed*48271)%2147483647;$r=$category[$seed%count($category)];$r['meal_type']=$slot;$meals[]=$r;$used[]=$r['id'];
+        $meals=[];$used=array_map(fn($r)=>(int)$r['id'],array_filter($main));$seed=($day+1)*7919+($attempt+1)*104729;
+        foreach($slots as $slot){
+            if(ff_main_meal($slot)){$r=$main[$slot];if(!$r)continue;}
+            else{
+                $category=$candidates[$slot];if(!$category)continue;
+                $unused=array_values(array_filter($category,fn($r)=>!in_array((int)$r['id'],$used,true)));if($unused)$category=$unused;
+                $seed=($seed*48271)%2147483647;$r=$category[$seed%count($category)];$used[]=(int)$r['id'];
+            }
+            $r['meal_type']=$slot;$meals[]=$r;
         }
-        $meals=ff_fit_portions($meals,$p);$score=ff_score(ff_totals($meals),$p);
+        $meals=ff_fit_portions($meals,$p,'ff_prep_day_score');$score=ff_prep_day_score(ff_totals($meals),$p);
         if($score<$bestScore){$best=$meals;$bestScore=$score;}
     }
     return $best;
@@ -119,14 +191,22 @@ function ff_portion_macros(array $recipe,float $servings): array {
     $w=(float)($recipe['total_cooked_weight_g']??0);$yield=max(.1,(float)($recipe['servings']??1));
     return ['servings'=>round($servings,2),'grams'=>$w>0?round($servings*$w/$yield):null,'calories'=>round((float)$recipe['calories_per_serving']*$servings),'protein'=>round((float)$recipe['protein_per_serving']*$servings,1),'carbs'=>round((float)$recipe['carbs_per_serving']*$servings,1),'fat'=>round((float)$recipe['fat_per_serving']*$servings,1)];
 }
-// $members: [['profile'=>array,'target'=>array]] for those eating. Lowest total fit score wins; earlier uses this week
-// are penalized so the week varies before any recipe repeats.
+// $members contains profiles and per-meal targets. Never trade off someone’s exclusions for macro fit.
+function ff_family_fit_score(array $r,array $members,string $type): float {
+    if(!ff_planner_fits($r,$type))return INF;
+    $score=0.;
+    foreach($members as $m){
+        if(!ff_eligible($r,$m['profile']))return INF;
+        if(!ff_has_targets($m['profile']))continue;
+        $t=$m['target'];$n=ff_fit_member_portion($r,$t);
+        $score+=ff_score(ff_totals([array_merge($r,['portion_servings'=>$n])]),['daily_calorie_goal'=>$t['calories'],'daily_protein_goal'=>$t['protein'],'daily_carbs_goal'=>$t['carbs'],'daily_fat_goal'=>$t['fat']]);
+    }
+    return $score;
+}
 function ff_family_pick(array $recipes,array $members,string $type,array $used=[]): ?array {
     $best=null;$bestScore=INF;
     foreach($recipes as $r){
-        if(!ff_recipe_fits($r,$type))continue;
-        $score=0.;foreach($members as $m){if(!ff_eligible($r,$m['profile'])){$score=INF;break;}if(!ff_has_targets($m['profile']))continue;$n=ff_fit_member_portion($r,$m['target']);$score+=ff_score(ff_totals([array_merge($r,['portion_servings'=>$n])]),['daily_calorie_goal'=>$m['target']['calories'],'daily_protein_goal'=>$m['target']['protein'],'daily_carbs_goal'=>$m['target']['carbs'],'daily_fat_goal'=>$m['target']['fat']]);}
-        if($score===INF)continue;$score+=1000*($used[(int)$r['id']]??0);
+        $score=ff_family_fit_score($r,$members,$type)+1000*($used[(int)$r['id']]??0);
         if($score<$bestScore-1e-9){$best=$r;$bestScore=$score;}
     }
     return $best;
