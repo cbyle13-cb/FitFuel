@@ -1,7 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');const {JSDOM}=require('jsdom');
 function setup(){const d=new JSDOM('<header><div id="sub"></div></header><nav id="nav"></nav><main id="app"></main>',{url:'https://fitfuel.example',runScripts:'dangerously'}),w=d.window;
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true};w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'))};
- w.eval(fs.readFileSync('meal-core.js','utf8')+'\n'+fs.readFileSync('recipe-core.js','utf8')+'\n'+fs.readFileSync('index.html','utf8').match(/<script>\s*([\s\S]*?)<\/script>/)[1]+'\n'+fs.readFileSync('meal-planner.js','utf8')+'\n'+fs.readFileSync('family-menu.js','utf8')+'\nthis.state=s;this.recipes=recipes;this.openRecipe=openRecipe;this.editMealTypes=editMealTypes;this.saveMealTypes=saveMealTypes;this.recipeForm=recipeForm;this.saveRcp=saveRcp;this.planner=MealPlanner;this.fallback=recipeImageFallback;this.recipeImageFallback=recipeImageFallback;this.MC=MealCore;this.setUser=u=>s.user=u;this.recipesPage=recipes;this.setRecipeMeal=setRecipeMeal;this.listR=listR;');
+ w.eval(fs.readFileSync('meal-core.js','utf8')+'\n'+fs.readFileSync('recipe-core.js','utf8')+'\n'+fs.readFileSync('index.html','utf8').match(/<script>\s*([\s\S]*?)<\/script>/)[1]+'\n'+fs.readFileSync('meal-planner.js','utf8')+'\n'+fs.readFileSync('family-menu.js','utf8')+'\nthis.state=s;this.recipes=recipes;this.openRecipe=openRecipe;this.editRecipe=editRecipe;this.editMealTypes=editMealTypes;this.saveMealTypes=saveMealTypes;this.recipeForm=recipeForm;this.saveRcp=saveRcp;this.planner=MealPlanner;this.fallback=recipeImageFallback;this.recipeImageFallback=recipeImageFallback;this.MC=MealCore;this.setUser=u=>s.user=u;this.recipesPage=recipes;this.setRecipeMeal=setRecipeMeal;this.listR=listR;');
  w.state.user={id:1,first_name:'Chris'};w.state.family=[{id:1,member_role:'owner'},{id:2,member_role:'member'}];w.alert=x=>{throw Error(x)};return w;
 }
 const base={servings:4,ingredients:['800 g beef'],calories_per_serving:571,protein_per_serving:43,carbs_per_serving:48,fat_per_serving:22,nutrition_status:'provided'};
@@ -44,3 +44,36 @@ test('meal filter choice is remembered across visits',()=>{const w=setup();libra
  w.recipesPage();assert.equal(chip(w,'breakfast').getAttribute('aria-pressed'),'true');assert.deepEqual(names(w),['Overnight Oats']);
  w.localStorage.setItem('ff.recipeMeal','brunch');w.recipesPage();assert.equal(chip(w,'all').getAttribute('aria-pressed'),'true');});
 test('chip styles wrap so every chip stays visible on mobile',()=>{const css=fs.readFileSync('ui-refresh.css','utf8');assert.match(css,/\.meal-filter\{display:flex;flex-wrap:wrap/);assert.match(css,/meal-chip\[aria-pressed="true"\]\{background:var\(--brand\)/);assert.match(fs.readFileSync('index.html','utf8'),/ui-refresh\.css\?v=7/);});
+test('owner edits a saved recipe in place from its popup',async()=>{
+ const w=setup(),sent=[],d=w.document;
+ const recipe={...base,id:5,user_id:1,recipe_name:'Original',ingredients:['800 g beef'],instructions:'Brown.',image_url:'assets/recipes/original.jpg',meal_types:'lunch'};
+ w.state.recipes=[recipe,{...recipe,id:6,user_id:null},{...recipe,id:7,user_id:2}];
+ const button=()=>[...d.querySelectorAll('#recipeDialog button')].find(el=>el.textContent==='Edit recipe');
+ const field=k=>d.getElementById('edit_'+k);
+ const submit=()=>d.getElementById('recipeEditForm').dispatchEvent(new w.Event('submit',{cancelable:true,bubbles:true}));
+ const settle=()=>new Promise(r=>setTimeout(r,0));
+ w.fetch=async(url,opt)=>{
+  const body=JSON.parse(opt.body);sent.push(body);
+  if(body.recipe_name==='Reject')return {ok:false,status:422,json:async()=>({message:'Could not save.'})};
+  return {ok:true,status:200,json:async()=>({success:true,recipe:{...recipe,...body}})};
+ };
+ w.openRecipe(6);assert.equal(button(),undefined);
+ w.openRecipe(7);assert.equal(button(),undefined);
+ w.recipes();w.openRecipe(5);button().click();
+ assert.equal(field('ingredients').value,'800 g beef');
+ assert.equal(field('image_url').value,'assets/recipes/original.jpg');
+ field('recipe_name').value='Reject';submit();await settle();
+ assert.equal(d.getElementById('recipeEditStatus').textContent,'Could not save.');
+ assert.equal(w.state.recipes[0].recipe_name,'Original');
+ field('recipe_name').value='Updated recipe';
+ field('ingredients').value='900 g beef';field('ingredients').dispatchEvent(new w.Event('input'));
+ assert.equal(field('nutrition_status').value,'incomplete');
+ submit();await settle();
+ assert.deepEqual(sent[1],{action:'recipe_update',id:5,recipe_name:'Updated recipe',ingredients:['900 g beef'],nutrition_status:'incomplete'});
+ assert.equal(w.state.recipes[0].id,5);
+ assert.match(d.getElementById('rl').textContent,/Updated recipe/);
+ assert.equal(d.getElementById('recipeEditReceipt').textContent,'Recipe saved.');
+ button().click();field('recipe_name').value='Not saved';d.getElementById('cancelRecipeEdit').click();
+ assert.equal(w.state.recipes[0].recipe_name,'Updated recipe');
+ assert.equal(sent.length,2);
+});

@@ -2,6 +2,7 @@
 require_once 'session.php';
 require_once 'recipe_images.php';
 require_once 'meal_planner.php';
+require_once 'recipe_edit.php';
 $uid=require_login();$method=$_SERVER['REQUEST_METHOD'];
 ensure_recipe_image_column($conn);
 ff_ensure_schema($conn);
@@ -51,6 +52,22 @@ $conn->commit();json_response(['success'=>true,'targets_updated'=>$updated]);
 if($action==='workout_add'){$date=$in['workout_date']??date('Y-m-d');$name=trim($in['workout_name']??'Workout');$dur=(int)($in['duration_minutes']??0);$notes=$in['notes']??null;$done=(int)($in['completed']??1);$st=$conn->prepare("INSERT INTO workout_logs(user_id,workout_date,workout_name,duration_minutes,notes,completed) VALUES(?,?,?,?,?,?)");$st->bind_param("isissi",$uid,$date,$name,$dur,$notes,$done);$st->execute();$st->close();json_response(['success'=>true]);}
 if($action==='plan_save'){try{$date=ff_date((string)($in['plan_date']??''));$ids=is_array($in['recipe_ids']??null)?$in['recipe_ids']:[];$allowed=[];foreach(recipesFor($conn,$uid) as $r)$allowed[(int)$r['id']]=$r;$meals=[];foreach($ids as $id){$id=(int)$id;if(!isset($allowed[$id]))throw new InvalidArgumentException('Recipe unavailable.');$meals[]=$allowed[$id];}$conn->begin_transaction();ff_plan_write($conn,$uid,$date,$meals);$conn->commit();json_response(['success'=>true]);}catch(InvalidArgumentException $e){$conn->rollback();json_response(['success'=>false,'message'=>$e->getMessage()],422);}}
 if($action==='recipe_add'){try{$weight=ff_cooked_weight($in['total_cooked_weight_g']??null);}catch(InvalidArgumentException $e){json_response(['success'=>false,'message'=>$e->getMessage()],422);}$in=ff_enrich_recipe($in);$name=trim($in['recipe_name']??'');if($name==='')json_response(['success'=>false,'message'=>'Recipe name is required.'],400);$ingredients=json_encode(array_values(array_filter($in['ingredients']??[])),JSON_UNESCAPED_UNICODE);$desc=$in['description']??null;$url=$in['source_url']??null;$image=clean_recipe_image_url($in['image_url']??'');$image=$image!==''?$image:null;$type=$in['source_type']??'manual';$inst=$in['instructions']??null;$serv=(float)($in['servings']??1);$prep=$in['prep_time_minutes']??null;$cook=$in['cook_time_minutes']??null;$cal=(float)($in['calories_per_serving']??0);$pro=(float)($in['protein_per_serving']??0);$cb=(float)($in['carbs_per_serving']??0);$fat=(float)($in['fat_per_serving']??0);$fiber=(float)($in['fiber_per_serving']??0);$fav=(int)($in['is_favorite']??0);$st=$conn->prepare("INSERT INTO recipes(user_id,recipe_name,description,source_url,image_url,source_type,ingredients,instructions,servings,prep_time_minutes,cook_time_minutes,calories_per_serving,protein_per_serving,carbs_per_serving,fat_per_serving,fiber_per_serving,is_favorite) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");$st->bind_param("isssssssdiidddddi",$uid,$name,$desc,$url,$image,$type,$ingredients,$inst,$serv,$prep,$cook,$cal,$pro,$cb,$fat,$fiber,$fav);if(!$st->execute())json_response(['success'=>false,'message'=>'Unable to save recipe.'],500);$id=$conn->insert_id;$st->close();$category=$in['meal_category']??'any';if(!in_array($category,['any','breakfast','lunch','dinner','snack'],true))$category='any';$types=ff_meal_types_clean($in['meal_types']??[]);if($types)$category=$types[0];$typeList=$types?implode(',',$types):null;$status=$in['nutrition_status']??'provided';if(!in_array($status,['provided','estimated','incomplete'],true))$status='incomplete';$notes=$in['nutrition_notes']??'';$st=$conn->prepare('UPDATE recipes SET meal_category=?,meal_types=?,nutrition_status=?,nutrition_notes=?,total_cooked_weight_g=? WHERE id=? AND user_id=?');$st->bind_param('ssssdii',$category,$typeList,$status,$notes,$weight,$id,$uid);$st->execute();$st->close();if($image)ff_cache_recipe_image($conn,$id,$image);json_response(['success'=>true,'id'=>$id]);}
+if($action==='recipe_update'){
+    current_user($conn,$uid);
+    if($method!=='POST')json_response(['success'=>false,'message'=>'POST required.'],405);
+    $id=filter_var($in['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    $recipe=$id?recipeRow($conn,$id):null;
+    if(!$recipe || (int)$recipe['user_id']!==$uid)json_response(['success'=>false,'message'=>'Only the recipe owner can edit this recipe.'],404);
+    try{
+        $edits=ff_recipe_edits($in,$recipe);
+        ff_recipe_update($conn,$uid,$id,$edits);
+    }catch(InvalidArgumentException $e){json_response(['success'=>false,'message'=>$e->getMessage()],422);}
+    catch(Throwable $e){error_log('FitFuel recipe edit: '.$e->getMessage());json_response(['success'=>false,'message'=>'Unable to save changes.'],500);}
+    $recipe=recipeRow($conn,$id);
+    if(!$recipe)json_response(['success'=>false,'message'=>'Recipe unavailable.'],404);
+    $recipe['ingredients']=json_decode($recipe['ingredients']??'[]',true)?:preg_split('/\r\n|\r|\n/',$recipe['ingredients']??'',-1,PREG_SPLIT_NO_EMPTY);
+    json_response(['success'=>true,'recipe'=>$recipe]);
+}
 // Meal types: the recipe owner, or the family owner for recipes in their family. Starters are shared by every family.
 if($action==='recipe_meal_types_save'){$id=(int)($in['id']??0);$r=recipeRow($conn,$id);if(!$r)json_response(['success'=>false,'message'=>'Recipe unavailable.'],404);
 if($r['user_id']===null)json_response(['success'=>false,'message'=>'Starter recipes are shared by every family, so their meal types can’t be changed here.'],403);

@@ -101,12 +101,88 @@ function mealTypeBoxes(prefix,r){const t=r?MealCore.mealTypes(r):[],all=t.length
 function checkedMealTypes(prefix){return MealCore.MEALS.filter(m=>document.getElementById(prefix+"_"+m)?.checked)}
 function editMealTypes(id){const r=s.recipes.find(x=>Number(x.id)===Number(id));if(!r)return;const box=document.getElementById("mealTypeEditor");if(!box)return;box.innerHTML=`${mealTypeBoxes("mt",r)}<div class="row"><button onclick="saveMealTypes(${Number(id)},this)">Save meal types</button></div><p id="mealTypeMessage" role="status"></p>`}
 async function saveMealTypes(id,button){button.disabled=true;try{await req("api.php",{method:"POST",body:JSON.stringify({action:"recipe_meal_types_save",id,meal_types:checkedMealTypes("mt")})});await load();const r=s.recipes.find(x=>Number(x.id)===Number(id));document.getElementById("mealTypeSummary").textContent=mealTypeLabel(r);document.getElementById("mealTypeMessage").textContent="Meal types saved.";if(document.getElementById("rl"))listR()}catch(e){document.getElementById("mealTypeMessage").textContent=e.message}finally{button.disabled=false}}
+function canEditRecipe(recipe){
+ return recipe?.user_id!=null&&s.user?.id!=null&&Number(recipe.user_id)===Number(s.user.id);
+}
+function editRecipe(id){
+ const recipe=s.recipes.find(r=>Number(r.id)===Number(id)),dialog=document.getElementById("recipeDialog");
+ if(!dialog||!canEditRecipe(recipe))return;
+ const field=(key,label,type="text",attrs="")=>`<label for="edit_${key}">${label}</label><input name="${key}" id="edit_${key}" type="${type}" ${attrs} value="${esc(recipe[key]??"")}">`;
+ const area=(key,label,rows,value=recipe[key])=>`<label for="edit_${key}">${label}</label><textarea name="${key}" id="edit_${key}" rows="${rows}">${esc(value??"")}</textarea>`;
+ const macros=[["calories_per_serving","Calories"],["protein_per_serving","Protein (g)"],["carbs_per_serving","Carbs (g)"],["fat_per_serving","Fat (g)"],["fiber_per_serving","Fiber (g)"]];
+ const num=(key,label,attrs)=>`<div>${field(key,label,"number",attrs||'min="0" step="0.01" max="999999.99"')}</div>`;
+ const options=[["provided","Provided / verified"],["estimated","Estimated"],["incomplete","Needs review"]];
+ dialog.innerHTML=`<div class="recipe-popup-content"><h2>Edit recipe</h2><form id="recipeEditForm">
+ ${field("recipe_name","Name","text",'required maxlength="255"')}
+ ${area("description","Description",2)}
+ <div class="two">${num("servings","Servings",'required min="0.01" step="0.01" max="9999.99"')}${num("total_cooked_weight_g","Cooked batch weight (g)",'min="0" step="0.1" max="50000"')}${num("prep_time_minutes","Prep time (minutes)",'min="0" step="1" max="10080"')}${num("cook_time_minutes","Cook time (minutes)",'min="0" step="1" max="10080"')}</div>
+ ${mealTypeBoxes("editType",recipe)}
+ ${area("ingredients","Ingredients (one per line for the whole recipe)",7,(recipe.ingredients||[]).join("\n"))}
+ ${area("instructions","Instructions",6)}
+ ${field("source_url","Original recipe URL","url",'maxlength="2048"')}
+ ${field("image_url","Photo URL","text",'maxlength="2048" placeholder="https://…"')}
+ <small class="muted">To replace the photo, paste a direct HTTPS image link. Leave blank to remove it.</small>
+ <h3>Nutrition per serving</h3><div class="two">${macros.map(x=>num(...x)).join("")}</div>
+ <label for="edit_nutrition_status">Nutrition status</label><select name="nutrition_status" id="edit_nutrition_status">${options.map(([value,label])=>`<option value="${value}" ${(recipe.nutrition_status||"provided")===value?"selected":""}>${label}</option>`).join("")}</select>
+ ${area("nutrition_notes","Nutrition notes",3)}
+ <div class="row"><button type="button" class="secondary" id="estimateEditRecipe">Estimate nutrition</button></div>
+ <p id="recipeEditStatus" role="status"></p>
+ <div class="row"><button type="submit" id="saveRecipeEdit">Save changes</button><button type="button" class="secondary" id="cancelRecipeEdit">Cancel</button></div>
+ </form></div>`;
+ dialog.scrollTop=0;
+ const form=dialog.querySelector("form"),status=dialog.querySelector("#recipeEditStatus"),save=form.querySelector("#saveRecipeEdit"),estimate=form.querySelector("#estimateEditRecipe");
+ const fields=[...form.querySelectorAll("[name]")],get=key=>form.elements.namedItem(key);
+ const initial=Object.fromEntries(fields.map(el=>[el.name,el.value]));
+ const getTypes=()=>checkedMealTypes("editType");
+ const initialTypes=getTypes().join(",");
+ const lines=()=>get("ingredients").value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+ const review=()=>{get("nutrition_status").value="incomplete";status.textContent="Ingredients or servings changed. Review the nutrition or estimate it again.";};
+ get("ingredients").addEventListener("input",review);get("servings").addEventListener("input",review);
+ form.querySelector("#cancelRecipeEdit").addEventListener("click",()=>openRecipe(id));
+ estimate.addEventListener("click",async()=>{
+  const ingredients=lines(),servings=Number(get("servings").value);
+  if(!ingredients.length||!(servings>0)){status.textContent="Enter ingredients and a serving count first.";return}
+  estimate.disabled=true;save.disabled=true;status.textContent="Estimating nutrition…";
+  try{
+   const j=await req("nutrition.php",{method:"POST",body:JSON.stringify({ingredients,servings})});
+   if(servings!==Number(get("servings").value)||JSON.stringify(ingredients)!==JSON.stringify(lines())){review();return}
+   macros.forEach(([key])=>{get(key).value=j.estimate[key]??""});
+   get("nutrition_status").value=j.estimate.nutrition_status==="incomplete"?"incomplete":"estimated";
+   get("nutrition_notes").value=j.estimate.nutrition_notes||"Estimated from the listed ingredients and servings.";
+   status.textContent=get("nutrition_status").value==="incomplete"?"Estimate incomplete. Check the nutrition notes.":"Estimate added. Review it before saving.";
+  }catch(e){status.textContent=e.message}finally{estimate.disabled=false;save.disabled=false}
+ });
+ form.addEventListener("submit",async event=>{
+  event.preventDefault();if(save.disabled)return;
+  const body={action:"recipe_update",id:Number(id)};
+  for(const el of fields){
+   if(el.value===initial[el.name])continue;
+   if(el.name==="ingredients")body.ingredients=lines();
+   else if(el.type==="number"){
+    if(el.value===""&&macros.some(([key])=>key===el.name)){status.textContent="Enter a number for each nutrition field you change.";return}
+    body[el.name]=el.value===""?null:Number(el.value);
+   }else body[el.name]=el.value.trim();
+  }
+  if(("ingredients" in body||"servings" in body)&&!("nutrition_status" in body))body.nutrition_status=get("nutrition_status").value;
+  const types=getTypes();if(types.join(",")!==initialTypes)body.meal_types=types;
+  if(Object.keys(body).length===2){openRecipe(id);return}
+  save.disabled=true;estimate.disabled=true;status.textContent="Saving…";
+  try{
+   const j=await req("api.php",{method:"POST",body:JSON.stringify(body)});
+   s.recipes=s.recipes.map(r=>Number(r.id)===Number(id)?j.recipe:r);
+   if(document.getElementById("rl"))listR();
+   if(document.getElementById("planRecipeDetail")?.dataset.id===String(id))openPlanRecipe(id);
+   if(form.isConnected){openRecipe(id);document.getElementById("recipeEditReceipt").textContent="Recipe saved.";}
+  }catch(e){status.textContent=e.message}finally{save.disabled=false;estimate.disabled=false}
+ });
+ form.querySelector("#edit_recipe_name").focus();
+}
 function recipeNumber(value,digits=0){const n=Number(value)||0;return digits?Number(n.toFixed(digits)):Math.round(n)}
 function openRecipe(id){
  const recipe=s.recipes.find(r=>Number(r.id)===Number(id));if(!recipe)return;
  document.getElementById("recipeDialog")?.remove();
  const servings=Math.max(.1,Number(recipe.servings)||1),dialog=document.createElement("dialog");dialog.id="recipeDialog";dialog.className="recipe-dialog";
- dialog.innerHTML=`<div class="recipe-popup-media"><button class="recipe-dialog-close secondary" onclick="closeRecipe()" aria-label="Close recipe">×</button>${recipe.image_url?`<img class="recipe-popup-photo" src="${esc(recipe.image_url)}" alt="${esc(recipe.recipe_name)}" referrerpolicy="no-referrer" onerror="recipeImageFallback(this)">`:""}</div><div class="recipe-popup-content"><p class="eyebrow">FITFUEL RECIPE</p><h2>${esc(recipe.recipe_name)}</h2>${recipe.description?`<p>${esc(recipe.description)}</p>`:""}<div class="recipe-nutrition"><div><b>${recipeNumber(recipe.calories_per_serving)}</b><span>Calories</span></div><div><b>${recipeNumber(recipe.protein_per_serving,1)}g</b><span>Protein</span></div><div><b>${recipeNumber(recipe.carbs_per_serving,1)}g</b><span>Carbs</span></div><div><b>${recipeNumber(recipe.fat_per_serving,1)}g</b><span>Fat</span></div><div><b>${recipeNumber(recipe.fiber_per_serving,1)}g</b><span>Fiber</span></div></div><p class="muted">Nutrition shown per serving. ${esc(recipe.nutrition_status||"provided")}: ${esc(recipe.nutrition_notes||"")}</p><section class="serving-control"><div class="section-heading"><div><b>Recipe size</b><p id="servingSummary" class="muted"></p></div><output id="servingMultiplier">1×</output></div><input id="servingSlider" type="range" min="0.5" max="4" step="0.5" value="1" aria-label="Recipe serving multiplier" oninput="updateRecipeScale(${Number(recipe.id)},this.value)"><div class="slider-labels"><span>0.5×</span><span>2×</span><span>4×</span></div><p id="batchNutrition" class="muted"></p></section><p class="muted"><b>Meal types:</b> <span id="mealTypeSummary">${esc(mealTypeLabel(recipe))}</span>${canEditMealTypes(recipe)?` <button class="secondary" onclick="editMealTypes(${Number(recipe.id)})">Edit meal types</button>`:""}</p><div id="mealTypeEditor"></div><div id="familySplit" aria-live="polite"></div><h3>Ingredients</h3><ul id="scaledIngredients" class="recipe-ingredients"></ul><h3>Instructions</h3><p class="recipe-instructions">${esc(recipe.instructions||"No instructions saved.")}</p><div class="row recipe-popup-actions"><button onclick="logRecipe(${Number(recipe.id)});closeRecipe()">＋ Log as Food</button><button class="secondary" onclick="FamilyMenu.preview(${Number(recipe.id)},this)">Split for family</button>${recipe.source_url?`<a class="source-link" href="${esc(recipe.source_url)}" target="_blank" rel="noopener">View original source</a>`:""}</div></div>`;
+ dialog.innerHTML=`<div class="recipe-popup-media"><button class="recipe-dialog-close secondary" onclick="closeRecipe()" aria-label="Close recipe">×</button>${recipe.image_url?`<img class="recipe-popup-photo" src="${esc(recipe.image_url)}" alt="${esc(recipe.recipe_name)}" referrerpolicy="no-referrer" onerror="recipeImageFallback(this)">`:""}</div><div class="recipe-popup-content"><p class="eyebrow">FITFUEL RECIPE</p><h2>${esc(recipe.recipe_name)}</h2>${canEditRecipe(recipe)?`<button class="secondary" onclick="editRecipe(${Number(recipe.id)})">Edit recipe</button>`:""}<p id="recipeEditReceipt" role="status"></p>${recipe.description?`<p>${esc(recipe.description)}</p>`:""}<div class="recipe-nutrition"><div><b>${recipeNumber(recipe.calories_per_serving)}</b><span>Calories</span></div><div><b>${recipeNumber(recipe.protein_per_serving,1)}g</b><span>Protein</span></div><div><b>${recipeNumber(recipe.carbs_per_serving,1)}g</b><span>Carbs</span></div><div><b>${recipeNumber(recipe.fat_per_serving,1)}g</b><span>Fat</span></div><div><b>${recipeNumber(recipe.fiber_per_serving,1)}g</b><span>Fiber</span></div></div><p class="muted">Nutrition shown per serving. ${esc(recipe.nutrition_status||"provided")}: ${esc(recipe.nutrition_notes||"")}</p><section class="serving-control"><div class="section-heading"><div><b>Recipe size</b><p id="servingSummary" class="muted"></p></div><output id="servingMultiplier">1×</output></div><input id="servingSlider" type="range" min="0.5" max="4" step="0.5" value="1" aria-label="Recipe serving multiplier" oninput="updateRecipeScale(${Number(recipe.id)},this.value)"><div class="slider-labels"><span>0.5×</span><span>2×</span><span>4×</span></div><p id="batchNutrition" class="muted"></p></section><p class="muted"><b>Meal types:</b> <span id="mealTypeSummary">${esc(mealTypeLabel(recipe))}</span>${canEditMealTypes(recipe)?` <button class="secondary" onclick="editMealTypes(${Number(recipe.id)})">Edit meal types</button>`:""}</p><div id="mealTypeEditor"></div><div id="familySplit" aria-live="polite"></div><h3>Ingredients</h3><ul id="scaledIngredients" class="recipe-ingredients"></ul><h3>Instructions</h3><p class="recipe-instructions">${esc(recipe.instructions||"No instructions saved.")}</p><div class="row recipe-popup-actions"><button onclick="logRecipe(${Number(recipe.id)});closeRecipe()">＋ Log as Food</button><button class="secondary" onclick="FamilyMenu.preview(${Number(recipe.id)},this)">Split for family</button>${recipe.source_url?`<a class="source-link" href="${esc(recipe.source_url)}" target="_blank" rel="noopener">View original source</a>`:""}</div></div>`;
  dialog.addEventListener("click",event=>{if(event.target===dialog)closeRecipe()});dialog.addEventListener("close",()=>dialog.remove());document.body.append(dialog);dialog.showModal();updateRecipeScale(recipe.id,1);
 }
 function updateRecipeScale(id,multiplier){
@@ -130,7 +206,7 @@ function openPlanRecipe(id){
  const recipe=s.recipes.find(r=>Number(r.id)===Number(id));
  header();nav("plan");
  if(!recipe){app.innerHTML=`<div class="card"><h2>Recipe unavailable</h2><p>This recipe may have been removed. Refresh your recipes or regenerate My Meal Plan.</p><button onclick="show('plan')">Back to My Meal Plan</button></div>`;return}
- app.innerHTML=`<div class="card"><button class="secondary" onclick="show('plan')">← Back to My Meal Plan</button>${recipe.image_url?`<img class="recipe-detail-photo" src="${esc(recipe.image_url)}" alt="${esc(recipe.recipe_name)}" referrerpolicy="no-referrer" onerror="this.hidden=true">`:""}<h2 style="margin-top:16px">${esc(recipe.recipe_name)}</h2><p class="muted">Makes ${esc(recipe.servings||1)} serving(s) • Per serving: ${esc(recipe.calories_per_serving||0)} cal • ${esc(recipe.protein_per_serving||0)}g protein • ${esc(recipe.carbs_per_serving||0)}g carbs • ${esc(recipe.fat_per_serving||0)}g fat</p><h3>Ingredients</h3>${recipe.ingredients?.length?`<ul>${recipe.ingredients.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:"<p>No ingredients saved.</p>"}<h3>Directions</h3><p style="white-space:pre-wrap">${esc(recipe.instructions||"No directions saved.")}</p><button onclick="logRecipe(${Number(recipe.id)})">＋ Log as Food</button></div>`;
+ app.innerHTML=`<div class="card" id="planRecipeDetail" data-id="${Number(id)}"><button class="secondary" onclick="show('plan')">← Back to My Meal Plan</button>${recipe.image_url?`<img class="recipe-detail-photo" src="${esc(recipe.image_url)}" alt="${esc(recipe.recipe_name)}" referrerpolicy="no-referrer" onerror="this.hidden=true">`:""}<h2 style="margin-top:16px">${esc(recipe.recipe_name)}</h2>${canEditRecipe(recipe)?`<button class="secondary" onclick="openRecipe(${Number(id)});editRecipe(${Number(id)})">Edit recipe</button>`:""}<p class="muted">Makes ${esc(recipe.servings||1)} serving(s) • Per serving: ${esc(recipe.calories_per_serving||0)} cal • ${esc(recipe.protein_per_serving||0)}g protein • ${esc(recipe.carbs_per_serving||0)}g carbs • ${esc(recipe.fat_per_serving||0)}g fat</p><h3>Ingredients</h3>${recipe.ingredients?.length?`<ul>${recipe.ingredients.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:"<p>No ingredients saved.</p>"}<h3>Directions</h3><p style="white-space:pre-wrap">${esc(recipe.instructions||"No directions saved.")}</p><button onclick="logRecipe(${Number(recipe.id)})">＋ Log as Food</button></div>`;
 }
 async function genWeek(){await MealPlanner.generate()}
 const groceryUnits=[

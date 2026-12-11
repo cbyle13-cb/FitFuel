@@ -60,3 +60,6 @@ Each recipe has one or more meal types (breakfast, lunch, dinner, snack) stored 
 ## Removed recipes
 
 `remove-recipes-v1` (run once) soft-hides Shrimp Rice Skillet, Tuna Yogurt Wraps, Tuna Toast Snack Plates, and Tofu Black Bean Quinoa Bowls (`recipes.hidden_at`; names in `ff_removed_recipe_names()`), and deletes the planner and Family Menu entries that used them. Food logs are kept. Hidden recipes never appear in recipe lists, plan generation, swaps, or edits. They were also removed from `starter-recipes.json`, so new installs never seed them. To bring one back, set its `hidden_at` to NULL.
+
+### Editing a saved recipe
+In Recipes, open a recipe you own and choose **Edit recipe**. You can update the ingredients, instructions, meal types, yield, time, per-serving nutrition, or photo and source links. Editing changes the existing recipe, so it stays on plans that already use it. It does not rewrite food you already logged. If you change the ingredients or serving count, review the per-serving nutrition or use **Estimate nutrition**; an estimate is labeled as such. Shared starter recipes cannot be edited.
