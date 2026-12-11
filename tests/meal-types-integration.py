@@ -95,6 +95,28 @@ with tempfile.TemporaryDirectory(prefix='fitfuel-types-') as td:
   assert raw(f'recipe_image.php?id={alfredo}',3)[0]==404 and raw('recipe_image.php?id=424242',1)[0]==404
   # Non-CDN links are never fetched or rewritten.
   call(body={'action':'recipe_add','recipe_name':'Linked','image_url':'https://example.com/a.jpg','servings':1,'calories_per_serving':400,'protein_per_serving':40,'carbs_per_serving':30,'fat_per_serving':10,'ingredients':['200 g chicken breast'],'instructions':'Cook.'});assert scalar("SELECT image_url FROM recipes WHERE recipe_name='Linked'")=='https://example.com/a.jpg'
+  # Edit an imported or manual recipe without replacing it or rewriting logged meals.
+  old=one('Existing recipe')
+  original_plan=scalar("SELECT recipe_id FROM meal_plans WHERE user_id=1 AND plan_date='2026-10-11'")
+  edit=lambda fields,uid=1,status=200:call(body={'action':'recipe_update','id':old['id'],**fields},uid=uid,status=status)
+  call(body={'action':'recipe_update','id':kid,'recipe_name':'Not mine'},status=404)
+  edit({'recipe_name':'Not yours'},uid=2,status=404)
+  edit({'recipe_name':'Not yours'},uid=3,status=404)
+  starter=next(r for r in recipes() if r['user_id'] is None)
+  call(body={'action':'recipe_update','id':starter['id'],'recipe_name':'Not mine'},status=404)
+  edit({'recipe_name':'Not saved','image_url':'javascript:alert(0)'},status=422)
+  edit({'recipe_name':'Not saved','ingredients':['valid',{}]},status=422)
+  assert one('Existing recipe')['id']==old['id']
+  saved=edit({'recipe_name':'Edited test recipe','description':'A corrected description.','ingredients':['400 g chicken breast','100 g rice'],'instructions':'Simmer.','servings':2,'calories_per_serving':350,'protein_per_serving':41.5,'fiber_per_serving':3,'nutrition_status':'estimated','nutrition_notes':'Estimated from ingredients.','meal_types':['lunch','dinner'],'image_url':'https://example.com/dish.jpg','source_url':'https://example.com/recipe','total_cooked_weight_g':450,'prep_time_minutes':12,'cook_time_minutes':20,'user_id':2})['recipe']
+  assert saved['id']==old['id'] and saved['user_id']==old['user_id']
+  assert saved['ingredients']==['400 g chicken breast','100 g rice'] and saved['instructions']=='Simmer.'
+  assert saved['meal_types']=='lunch,dinner' and float(saved['protein_per_serving'])==41.5 and float(saved['fat_per_serving'])==float(old['fat_per_serving'])
+  assert saved['nutrition_status']=='estimated' and saved['nutrition_notes']=='Estimated from ingredients.'
+  assert one('Edited test recipe')['image_url']=='https://example.com/dish.jpg'
+  assert edit({'image_url':''})['recipe']['image_url'] is None
+  assert edit({'servings':3})['recipe']['nutrition_status']=='incomplete'
+  assert scalar("SELECT recipe_id FROM meal_plans WHERE user_id=1 AND plan_date='2026-10-11'")==original_plan
+  assert scalar("SELECT calories FROM food_logs WHERE user_id=1 AND food_name='Preserved food'")=='400.00'
   print('Meal types integration: run-once backfills, scoped photo fix, edits, permissions, importer types, family slots, and cached photo access passed.')
  except Exception:
   print((base/'db.log').read_text());print((base/'php.log').read_text());raise
