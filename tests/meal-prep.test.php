@@ -12,6 +12,7 @@ $daysByRecipe=[];$bySlot=['lunch'=>[],'dinner'=>[]];
 for($i=0;$i<7;$i++){
     $meals=array_column(ff_plan_day($recipes,$p,$i,$rotation),null,'meal_type');
     check(count($meals)===4&&$meals['breakfast']['id']===1,'only tagged breakfast; no fallback to any');
+    check($meals['snack']['id']===2,'only explicitly tagged snacks');
     check($meals['lunch']['id']!==$meals['dinner']['id'],'do not serve the same recipe twice in one day when there are alternatives');
     foreach(['lunch','dinner'] as $slot){
         $r=$meals[$slot];check($r['id']>=4&&$r['id']<9,'no snack, breakfast, untagged or excluded mains');
@@ -22,6 +23,14 @@ check(count($daysByRecipe)===4&&!array_filter($daysByRecipe,fn($days)=>count($da
 check(array_keys($bySlot['lunch'])&&count(array_intersect_key($bySlot['lunch'],$bySlot['dinner']))===4,'main recipes work in both slots');
 $noBreakfast=array_slice($recipes,1);
 check(!in_array('breakfast',array_column(ff_plan_day($noBreakfast,$p),'meal_type'),true),'no breakfast recipe leaves breakfast empty');
+$dual=array_merge($recipes[4],['meal_types'=>'snack,dinner']);
+$noSnacks=array_merge(array_filter($recipes,fn($r)=>$r['id']!==2),[$dual]);
+check(!in_array('snack',array_column(ff_plan_day($noSnacks,$p),'meal_type'),true),'leave snacks empty instead of using untagged or dual-tagged mains');
+$snackGroup=[['profile'=>$p,'target'=>ff_member_meal_target($p,'snack')]];
+check(ff_family_pick($noSnacks,$snackGroup,'snack')===null,'family planner also rejects non-snacks');
+check(ff_family_pick($recipes,$snackGroup,'snack')['id']===2,'family planner uses explicitly tagged snacks');
+check(ff_family_fit_score($dual,$snackGroup,'snack')===INF,'dual-tagged main rejected for family swaps');
+check(ff_planner_fits(['meal_types'=>'breakfast,snack'],'snack'),'breakfast snacks remain eligible');
 $three=array_slice($recipes,0,6);check(count(ff_personal_rotation($three,$p))===3,'three recipes when only three qualify');
 $one=[$recipes[4]];check(array_column(ff_plan_day($one,$p),'meal_type')===['lunch','dinner'],'one eligible dinner recipe can fill both main slots');
 $twoGroups=[

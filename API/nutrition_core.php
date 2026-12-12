@@ -68,8 +68,10 @@ function ff_plan_slots(array $p): array {
 function ff_main_meal(string $type): bool {return $type==='lunch'||$type==='dinner';}
 function ff_planner_fits(array $r,string $type): bool {
     $tags=ff_meal_types_clean($r['meal_types']??'')?:ff_meal_types_clean([$r['meal_category']??'']);
-    if(ff_main_meal($type))return in_array('lunch',$tags,true)||in_array('dinner',$tags,true);
-    return in_array($type,$tags,true)||($type==='snack'&&!$tags);
+    $isMain=in_array('lunch',$tags,true)||in_array('dinner',$tags,true);
+    if(ff_main_meal($type))return $isMain;
+    if($type==='snack')return !$isMain&&in_array('snack',$tags,true);
+    return in_array($type,$tags,true);
 }
 // Keep a single prep list for the week. First cover meals with different eaters/exclusions,
 // then fill up to four choices by macro fit. An empty group stays unplanned.

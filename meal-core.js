@@ -14,6 +14,6 @@ const MealCore=(()=>{
  function explicitTypes(r){const list=(Array.isArray(r?.meal_types)?r.meal_types:String(r?.meal_types||'').split(/[\s,;]+/)).map(x=>String(x).trim().toLowerCase()).filter((x,i,a)=>MEALS.includes(x)&&a.indexOf(x)===i);if(list.length)return list;return MEALS.includes(r?.meal_category)?[r.meal_category]:[]}
  function mealTypes(r){const tags=explicitTypes(r);return tags.length?tags:MEALS.slice()}
  function fits(r,type){return mealTypes(r).includes(type)}
- function plannerFits(r,type){const tags=explicitTypes(r);if(type==='lunch'||type==='dinner')return tags.includes('lunch')||tags.includes('dinner');return tags.includes(type)||(type==='snack'&&!tags.length)}
+ function plannerFits(r,type){const tags=explicitTypes(r);const isMain=tags.includes('lunch')||tags.includes('dinner');if(type==='lunch'||type==='dinner')return isMain;if(type==='snack')return !isMain&&tags.includes('snack');return tags.includes(type)}
  return{MEALS,mealTypes,fits,plannerFits,dateKey,shift,weekStart,highProtein,complete,eligible,totals,warning,prep};
 })();
