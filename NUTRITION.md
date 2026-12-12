@@ -42,7 +42,7 @@ Automatic targets for ages 13–17 use maintenance calories only — never a def
 
 ## Meal types
 
-Each recipe has one or more meal types (breakfast, lunch, dinner, snack) stored in `recipes.meal_types` as an ordered list; the first is the main type and is mirrored into the older `meal_category` column. No type (or `any`) means the recipe fits every meal. The personal planner and the Family Menu only put a recipe into a slot that matches one of its types.
+Each recipe has one or more meal types (breakfast, lunch, dinner, snack) stored in `recipes.meal_types` as an ordered list; the first is the main type and is mirrored into the older `meal_category` column. Untagged recipes are still visible in the recipe library. Both planners require an explicit breakfast tag for breakfast and use the same lunch/dinner pool for either main meal. Snacks and desserts must be tagged Snack and cannot also be tagged Lunch or Dinner. If no eligible snack is available, the slot stays empty. These rules also apply to swaps.
 
 - **Edit**: open a recipe → **Edit meal types** (recipe owner, or the family owner for recipes added by family members). Add-recipe, Review nutrition, and the recipe import page use the same checkboxes. Starter recipes are shared by every family, so their types come from `starter-recipes.json`.
 - **Importer**: recipe JSON `meal_types` (or `meal_category`/`meal_type`) now pre-checks the import page boxes and is saved; previously the import page dropped it.
